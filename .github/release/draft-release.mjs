@@ -130,7 +130,8 @@ async function calculateRelease(head, takenTags) {
   const last = lastRelease();
   const commits = commitsSince(last.gitHead);
   const context = { cwd: root, env: process.env, logger: console, commits, options: {} };
-  if (!(await analyzeCommits(pluginConfig, context))) {
+  // The fork's changes before its first release are not conventional commits, so that release does not wait for one.
+  if (last.gitTag && !(await analyzeCommits(pluginConfig, context))) {
     report(`No release-worthy commits since ${last.gitTag ?? last.gitHead}.`);
     return;
   }
