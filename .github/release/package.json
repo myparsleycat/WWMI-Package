@@ -1,0 +1,11 @@
+{
+  "name": "wwmi-package-release",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@semantic-release/commit-analyzer": "13.0.1",
+    "@semantic-release/release-notes-generator": "14.1.1",
+    "conventional-changelog-conventionalcommits": "9.3.0",
+    "semantic-release": "25.0.9"
+  }
+}
