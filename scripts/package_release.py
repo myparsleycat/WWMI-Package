@@ -1,10 +1,11 @@
-"""Build the WWMI importer and dependency archives and the release body.
+"""Build the WWMI archives, dependency manifest and release body.
 
 The fork's versions are the official WWMI version it is based on plus a revision,
 as in 1.2.2.1. The repository keeps the official version in
 WuWa-Model-Importer.ini; the packaged copy carries the revision.
 """
 import argparse
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -67,6 +68,28 @@ def tree_files(ref, root, *extras):
     return files
 
 
+def validate_packages(packages, files):
+    folders = {path.partition('/')[0] for path in files}
+    if not isinstance(packages, list) or not packages or any('/' not in path for path in files):
+        raise SystemExit('Expected Dependency/packages.json and one folder per package')
+    ids = set()
+    for package in packages:
+        if not isinstance(package, dict) or package.keys() != {'id', 'name', 'apis'}:
+            raise SystemExit('Each dependency must declare id, name and apis')
+        key, name, apis = package['id'], package['name'], package['apis']
+        if not isinstance(key, str) or not re.fullmatch(r'[a-z][a-z0-9_]*', key) or key in ids:
+            raise SystemExit(f'Invalid or duplicate dependency id: {key!r}')
+        if not isinstance(name, str) or name not in folders:
+            raise SystemExit(f'Missing or duplicate dependency folder: {name!r}')
+        if (not isinstance(apis, list) or not apis or any(api not in ('dx11', 'dx12', 'vulkan') for api in apis)
+                or len(set(apis)) != len(apis)):
+            raise SystemExit(f'Invalid graphics APIs for {name}')
+        ids.add(key)
+        folders.remove(name)
+    if folders:
+        raise SystemExit(f'Undeclared dependency folders: {sorted(folders)}')
+
+
 def write_archive(path, files, empty_dirs=()):
     with zipfile.ZipFile(path, 'w') as zf:
         for name in (*empty_dirs, *sorted(files)):
@@ -94,8 +117,8 @@ dependencies = tree_files(args.ref, DEPENDENCY_ROOT)
 deps_version = dependencies.pop('VERSION', b'').decode('ascii').strip()
 if not re.fullmatch(r'(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}', deps_version):
     raise SystemExit(f'{DEPENDENCY_ROOT}VERSION must contain a version in X.Y.Z format at {args.ref}')
-if not dependencies:
-    raise SystemExit(f'No dependencies found at {args.ref}')
+packages = json.loads(dependencies.pop('packages.json', b'[]'))
+validate_packages(packages, dependencies)
 
 files = tree_files(args.ref, PACKAGE_ROOT, 'README.md')
 ini_name = MAIN_INI.removeprefix(PACKAGE_ROOT)
@@ -110,12 +133,21 @@ out.mkdir(parents=True, exist_ok=True)
 deps_archive = out / f'WWMI-DEPS-v{deps_version}.zip'
 write_archive(out / f'WWMI-PACKAGE-v{args.version}.zip', files, EMPTY_DIRS)
 write_archive(deps_archive, dependencies)
+manifest = {
+    'schema': 1,
+    'component': 'deps:WWMI',
+    'source': 'myparsleycat',
+    'version': deps_version,
+    'asset': deps_archive.name,
+    'packages': packages,
+}
+(out / 'dependencies.json').write_bytes((json.dumps(manifest, indent=2) + '\n').encode('utf-8'))
 
 notes = args.notes_file.read_text(encoding='utf-8').strip() if args.notes_file else ''
 notes = f'{notes}\n' if notes else ''
 body = out / f'release-v{args.version}.md'
 body.write_text(f'## WWMI {args.version}\n\nBased on WWMI {base}.\n\n'
                 f'Optional mod dependencies are available in `{deps_archive.name}`. '
-                'Copy the required folders into `Mods`.\n\n'
+                'See `dependencies.json` for packages and supported APIs. Copy the required folders into `Mods`.\n\n'
                 f'{notes}', encoding='utf-8', newline='\n')
 print(body)

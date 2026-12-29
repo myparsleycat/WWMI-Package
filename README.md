@@ -53,7 +53,14 @@ For mods that require RabbitFX, download the separate `WWMI-DEPS-vX.Y.Z.zip`
 asset from the WWMI release. Extract the `RabbitFX` folder into `Mods` or
 update your existing copy in place. Keep only one enabled copy.
 
-Each folder under `Dependency/` appears at the root of the archive. Update
+The signed `dependencies.json` release asset lists the optional archive, its
+version, and the graphics APIs supported by each package. The importer uses
+`compatibility.json` for its own requirements.
+
+Each folder under `Dependency/` appears at the root of the archive. Declare
+its stable ID, folder name, and supported APIs in `Dependency/packages.json`.
+The release build generates `dependencies.json` from this list and
+`Dependency/VERSION`. Neither source file is included in the ZIP. Update
 `Dependency/VERSION` when the archive changes. Multiple WWMI releases can
 share a dependency version only if the ZIP files have identical SHA-256 digests.
 

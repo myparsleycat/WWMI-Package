@@ -1,0 +1,7 @@
+[
+  {
+    "id": "rabbitfx",
+    "name": "RabbitFX",
+    "apis": ["dx11", "dx12"]
+  }
+]
