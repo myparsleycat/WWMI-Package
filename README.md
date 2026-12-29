@@ -47,6 +47,20 @@
 1. [Extract](https://support.microsoft.com/en-us/windows/zip-and-unzip-files-f6dde0a7-0fec-8294-e1d3-703ed85e7ebc) mod's archive
 2. Put extracted folder into the **Mods** folder
 
+### RabbitFX
+
+For mods that require RabbitFX, copy the entire `Dependency/RabbitFX` folder
+to `Mods` or update the existing RabbitFX folder in place. Keep only one
+enabled copy. WWMI does not load the bundled copy from `Dependency`.
+
+This edition is based on [Caverabbit's RabbitFX](https://www.patreon.com/Caverabbit)
+8.6. Keep all four INIs together. `RabbitFX.ini` exposes the shared commands
+and resources, and `deltaTime.ini` provides the frame timer.
+`RabbitFX-DX11.ini` contains the DXBC rules. `RabbitFX-DX12.ini` uses
+explicit shader projections, DXIL patterns, shader fingerprints and material
+layouts with XXMI-Libs 4.5.0. It supports both `unified_shader = 0` and
+`unified_shader = 1`. Fingerprint capture is only needed to update the rules.
+
 ## Mod Hot Load
 
 To properly load newly installed mod without restarting the game:

@@ -12,7 +12,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE_ROOT = 'WWMI/'
-EXTRA_FILES = ('README.md',)
+EXTRA_FILES = ('README.md', 'Dependency/')
 EMPTY_DIRS = ('Mods/', 'ShaderFixes/')
 MAIN_INI = 'WWMI/Core/WWMI/WuWa-Model-Importer.ini'
 # The official version as the desktop app reads it: "global $wwmi_version = 1.22" is 1.2.2.
