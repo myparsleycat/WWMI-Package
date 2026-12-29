@@ -5,12 +5,12 @@
 //
 // The workflow runs it in two steps around the build provenance attestation:
 //   plan     builds the package of the next release into build/draft-release and writes the step outputs.
-//   publish  checks that the attestation bundle covers the package and the version, then creates the draft release
+//   publish  checks that the attestation bundle covers the package, declaration and version, then creates the draft release
 //            and uploads the package with the bundle.
 // --dry-run prints the version and notes and builds the package locally without calling GitHub.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,7 +27,33 @@ const releasesPath = `repos/${process.env.GITHUB_REPOSITORY}/releases`;
 // under a newer tag.
 const versionSubject = "wwmi-package-release-version";
 
-const archiveName = (version) => `WWMI-PACKAGE-v${version}.zip`;
+function archiveName(version, releases) {
+  const { requires } = JSON.parse(readFileSync(join(root, "compatibility.json"), "utf8"));
+  const protectedName = requires.length > 0 || releases.some(({ assets }) =>
+    assets.some(({ name }) => name.endsWith("-nhd.zip")));
+  return `WWMI-PACKAGE-v${version}${protectedName ? "-nhd" : ""}.zip`;
+}
+
+async function checkDraft(releases, version, sha) {
+  const tag = `v${version}`;
+  const draft = releases.find(({ tag_name }) => tag_name === tag);
+  if (draft && (!draft.draft || draft.target_commitish !== sha)) {
+    throw new Error(`${tag} is published or targets another commit: ${draft.html_url}`);
+  }
+  const repo = `repos/${process.env.GITHUB_REPOSITORY}`;
+  const refs = await github(`${repo}/git/matching-refs/tags/${tag}`);
+  if (refs.some(({ ref }) => ref === `refs/tags/${tag}`)) {
+    if (!draft || (await github(`${repo}/commits/refs/tags/${tag}`)).sha !== sha) {
+      throw new Error(`Tag ${tag} does not belong to this draft.`);
+    }
+  }
+  const archive = archiveName(version, releases);
+  if (draft?.assets.some(({ name }) => name.endsWith(".zip") && name !== archive)) {
+    throw new Error(`Conflicting package in draft ${tag}.`);
+  }
+  return draft;
+}
+
 const bundleName = (version) => `WWMI-PACKAGE-v${version}.sigstore.json`;
 
 function git(...args) {
@@ -46,13 +72,14 @@ function setOutputs(outputs) {
   appendFileSync(process.env.GITHUB_OUTPUT, lines.join(""));
 }
 
-async function github(path, method = "GET", body, contentType = "application/json") {
+async function github(path, method = "GET", body, headers = {}) {
   const response = await fetch(new URL(path, `${process.env.GITHUB_API_URL}/`), {
     method,
     headers: {
       Accept: "application/vnd.github+json",
       Authorization: `Bearer ${process.env.GITHUB_TOKEN}`,
-      "Content-Type": contentType,
+      "Content-Type": "application/json",
+      ...headers,
     },
     body,
   });
@@ -151,7 +178,7 @@ async function calculateRelease(head, takenTags) {
 }
 
 // Writes the package, its release body and the attested version file into directory.
-function packageRelease(directory, version, notes) {
+function packageRelease(directory, version, notes, releases = []) {
   mkdirSync(directory, { recursive: true });
   const notesFile = join(directory, "notes.md");
   // package_release.py writes its own "## WWMI <version>" heading.
@@ -162,6 +189,14 @@ function packageRelease(directory, version, notes) {
     ["-I", script, "--version", version, "--notes-file", notesFile, "--output-dir", directory],
     { stdio: "inherit" },
   );
+  execFileSync(process.platform === "win32" ? "python" : "python3", [
+    "-I", join(root, "scripts", "release_compatibility.py"),
+    process.env.GITHUB_REPOSITORY ?? "myparsleycat/WWMI-Package", version, join(directory, "compatibility.json"),
+  ], { stdio: "inherit" });
+  const archive = archiveName(version, releases);
+  if (archive.endsWith("-nhd.zip")) {
+    renameSync(join(directory, `WWMI-PACKAGE-v${version}.zip`), join(directory, archive));
+  }
   writeFileSync(join(directory, versionSubject), version);
 }
 
@@ -169,18 +204,26 @@ function sha256(data) {
   return createHash("sha256").update(data).digest("hex");
 }
 
-// The bundle is published beside the package to prove where it was built, so one that does not cover the package
-// and the version must not be published.
-function requireAttested(bundlePath, archivePath, version) {
-  const bundle = JSON.parse(readFileSync(bundlePath, "utf8").trim());
+function requireAttested(bundle, version, archive, declaration) {
   const statement = JSON.parse(Buffer.from(bundle.dsseEnvelope.payload, "base64").toString("utf8"));
-  const attested = (name) => statement.subject.find((subject) => subject.name === name)?.digest?.sha256;
-  if (attested(basename(archivePath)) !== sha256(readFileSync(archivePath))) {
-    throw new Error(`${bundlePath} does not attest ${basename(archivePath)}.`);
+  for (const { name, digest } of [archive, declaration, { name: versionSubject, digest: `sha256:${sha256(version)}` }]) {
+    const hash = statement.subject.find((subject) => subject.name === name)?.digest?.sha256;
+    if (!hash || digest !== `sha256:${hash}`) {
+      throw new Error(`${bundleName(version)} does not attest ${name}.`);
+    }
   }
-  if (attested(versionSubject) !== sha256(version)) {
-    throw new Error(`${bundlePath} does not attest release version ${version}.`);
-  }
+}
+
+async function completeDraft(release, version, archiveName) {
+  const uploaded = (name) => release?.assets.find((asset) =>
+    asset.name === name && asset.state === "uploaded" && asset.size > 0);
+  const archive = uploaded(archiveName);
+  const declaration = uploaded("compatibility.json");
+  const bundle = uploaded(bundleName(version));
+  if (!archive || !declaration || !bundle) return false;
+  const data = await github(`${releasesPath}/assets/${bundle.id}`, "GET", undefined, { Accept: "application/octet-stream" });
+  requireAttested(data, version, archive, declaration);
+  return true;
 }
 
 async function dryRunRelease() {
@@ -221,30 +264,24 @@ async function plan() {
   }
 
   const { gitTag, version } = candidate;
-  const published = releases.find(({ draft, tag_name }) => !draft && tag_name === gitTag);
-  if (published) {
-    throw new Error(`${gitTag} already has a published release: ${published.html_url}`);
-  }
+  await checkDraft(releases, version, sha);
   const conflictingDraft = drafts.find((draft) => draft !== release);
   if (conflictingDraft) {
     throw new Error(`Publish or delete the existing draft before running this workflow again: ${conflictingDraft.html_url}`);
   }
-  if (git("ls-remote", "--tags", "origin", `refs/tags/${gitTag}`)) {
-    throw new Error(`Tag ${gitTag} already exists on origin.`);
-  }
-  const uploaded = (name) => release?.assets.some((asset) => asset.name === name && asset.state === "uploaded");
-  if (uploaded(archiveName(version)) && uploaded(bundleName(version))) {
-    report(`Draft release ${gitTag} already has its package and attestation: ${release.html_url}`);
+  if (await completeDraft(release, version, archiveName(version, releases))) {
+    report(`Draft release ${gitTag} already has all assets: ${release.html_url}`);
     setOutputs({ version: "" });
     return;
   }
 
   // A draft left by a failed run keeps its notes; its package is built and attested again.
   rmSync(outputDir, { recursive: true, force: true });
-  packageRelease(outputDir, version, candidate.notes ?? "");
+  packageRelease(outputDir, version, candidate.notes ?? "", releases);
   setOutputs({
     version,
-    archive: join(outputDir, archiveName(version)),
+    archive: join(outputDir, archiveName(version, releases)),
+    compatibility: join(outputDir, "compatibility.json"),
     "version-file": join(outputDir, versionSubject),
   });
 }
@@ -256,38 +293,45 @@ async function publish() {
     throw new Error("RELEASE_VERSION and ATTESTATION_BUNDLE must be set.");
   }
   const gitTag = `v${version}`;
-  const archive = join(outputDir, archiveName(version));
+  const releases = await listReleases();
+  let release = await checkDraft(releases, version, sha);
+  const archive = join(outputDir, archiveName(version, releases));
+  const notice = archive.endsWith("-nhd.zip") ? `Use a compatibility-aware Nahida Desktop build to install ${basename(archive)}.\n\n` : "";
+  const compatibility = join(outputDir, "compatibility.json");
   const bundle = join(outputDir, bundleName(version));
   copyFileSync(process.env.ATTESTATION_BUNDLE, bundle);
-  requireAttested(bundle, archive, version);
+  const asset = (path) => ({ name: basename(path), digest: `sha256:${sha256(readFileSync(path))}` });
+  requireAttested(JSON.parse(readFileSync(bundle, "utf8")), version, asset(archive), asset(compatibility));
 
-  const releases = await listReleases();
-  let release = releases.find(({ draft, tag_name }) => draft && tag_name === gitTag);
-  if (release && release.target_commitish !== sha) {
-    throw new Error(`Draft release ${gitTag} targets ${release.target_commitish}, not ${sha}: ${release.html_url}`);
-  }
   try {
     release ??= await github(releasesPath, "POST", JSON.stringify({
       tag_name: gitTag,
       target_commitish: sha,
       name: `WWMI ${gitTag}`,
-      body: readFileSync(join(outputDir, `release-v${version}.md`), "utf8"),
+      body: notice + readFileSync(join(outputDir, `release-v${version}.md`), "utf8"),
       draft: true,
     }));
 
-    // The package of a failed run may differ from this one, so both assets are replaced together.
+    // Remove the old bundle first so a partial upload cannot pass the retry check.
     const uploadUrl = release.upload_url.split("{")[0];
-    for (const [path, contentType] of [[archive, "application/zip"], [bundle, "application/json"]]) {
-      const name = basename(path);
-      const existing = release.assets?.find((asset) => asset.name === name);
+    const assets = [[archive, "application/zip"], [compatibility, "application/json"], [bundle, "application/json"]];
+    for (const [path] of assets.toReversed()) {
+      const existing = release.assets?.find((asset) => asset.name === basename(path));
       if (existing) {
         await github(`${releasesPath}/assets/${existing.id}`, "DELETE");
       }
+    }
+    for (const [path, contentType] of assets) {
+      const name = basename(path);
       const url = new URL(uploadUrl);
       url.searchParams.set("name", name);
-      await github(url, "POST", readFileSync(path), contentType);
+      const data = readFileSync(path);
+      const uploaded = await github(url, "POST", data, { "Content-Type": contentType });
+      if (uploaded.name !== name || uploaded.state !== "uploaded" || uploaded.digest !== `sha256:${sha256(data)}`) {
+        throw new Error(`Upload verification failed for ${name}.`);
+      }
     }
-    report(`Draft release ${gitTag} with ${archiveName(version)} and its attestation: ${release.html_url}`);
+    report(`Draft release ${gitTag} with ${basename(archive)}, compatibility and provenance: ${release.html_url}`);
   } catch (error) {
     if (release) {
       console.error(`Draft release: ${release.html_url}`);

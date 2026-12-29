@@ -39,6 +39,7 @@ jobs:
         with:
           subject-path: |
             ${{ steps.plan.outputs.archive }}
+            ${{ steps.plan.outputs.compatibility }}
             ${{ steps.plan.outputs.version-file }}
       - name: Create draft release
         if: steps.plan.outputs.version != ''

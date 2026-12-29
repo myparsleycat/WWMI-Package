@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "component": "importer:WWMI",
+  "source": "myparsleycat",
+  "provides": [],
+  "requires": []
+}
