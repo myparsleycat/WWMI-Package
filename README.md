@@ -49,9 +49,13 @@
 
 ### RabbitFX
 
-For mods that require RabbitFX, copy the entire `Dependency/RabbitFX` folder
-to `Mods` or update the existing RabbitFX folder in place. Keep only one
-enabled copy. WWMI does not load the bundled copy from `Dependency`.
+For mods that require RabbitFX, download the separate `WWMI-DEPS-vX.Y.Z.zip`
+asset from the WWMI release. Extract the `RabbitFX` folder into `Mods` or
+update your existing copy in place. Keep only one enabled copy.
+
+Each folder under `Dependency/` appears at the root of the archive. Update
+`Dependency/VERSION` when the archive changes. Multiple WWMI releases can
+share a dependency version only if the ZIP files have identical SHA-256 digests.
 
 This edition is based on [Caverabbit's RabbitFX](https://www.patreon.com/Caverabbit)
 8.6. Keep all four INIs together. `RabbitFX.ini` exposes the shared commands

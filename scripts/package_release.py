@@ -1,4 +1,4 @@
-"""Build the WWMI release zip of a fork revision and its release body.
+"""Build the WWMI importer and dependency archives and the release body.
 
 The fork's versions are the official WWMI version it is based on plus a revision,
 as in 1.2.2.1. The repository keeps the official version in
@@ -12,7 +12,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE_ROOT = 'WWMI/'
-EXTRA_FILES = ('README.md', 'Dependency/')
+DEPENDENCY_ROOT = 'Dependency/'
 EMPTY_DIRS = ('Mods/', 'ShaderFixes/')
 MAIN_INI = 'WWMI/Core/WWMI/WuWa-Model-Importer.ini'
 # The official version as the desktop app reads it: "global $wwmi_version = 1.22" is 1.2.2.
@@ -20,8 +20,9 @@ OFFICIAL_VERSION = re.compile(r'^global \$wwmi_version = (\d+)\.(\d)(\d*)[ \t]*\
 VERSION_LINE = re.compile(r'^global \$wwmi_version = [^\r\n]*', re.MULTILINE)
 NOTIFICATION_LINE = re.compile(r'^data = "WWMI [^"\r\n]* \(PRESS F12 TO SHOW GUIDE\)"', re.MULTILINE)
 REVISION_VERSION = re.compile(r'^(\d+)\.(\d)\.(\d)\.([1-9]\d*)$')
-# Fixed entry timestamps make the archive bytes depend only on file contents.
+# ZIP timestamps and the creator OS otherwise vary between build hosts.
 ZIP_DATE = (1980, 1, 1, 0, 0, 0)
+ZIP_UNIX = 3
 
 
 def git(*args, text=True):
@@ -50,9 +51,9 @@ def versioned_main_ini(ini, version):
     return ini
 
 
-def tree_files(ref):
+def tree_files(ref, root, *extras):
     """Return the committed bytes of the packaged files, unaffected by line ending conversion on checkout."""
-    listing = git('ls-tree', '-r', '-z', '--format=%(objectname) %(path)', ref, '--', PACKAGE_ROOT, *EXTRA_FILES)
+    listing = git('ls-tree', '-r', '-z', '--format=%(objectname) %(path)', ref, '--', root, *extras)
     entries = [line.split(' ', 1) for line in listing.split('\0') if line]
     batch = subprocess.run(['git', 'cat-file', '--batch'], cwd=ROOT, check=True, capture_output=True,
                            input=''.join(f'{oid}\n' for oid, _ in entries).encode()).stdout
@@ -61,9 +62,23 @@ def tree_files(ref):
         header_end = batch.index(b'\n', offset)
         size = int(batch[offset:header_end].split()[2])
         start = header_end + 1
-        files[path.removeprefix(PACKAGE_ROOT)] = batch[start:start + size]
+        files[path.removeprefix(root)] = batch[start:start + size]
         offset = start + size + 1
     return files
+
+
+def write_archive(path, files, empty_dirs=()):
+    with zipfile.ZipFile(path, 'w') as zf:
+        for name in (*empty_dirs, *sorted(files)):
+            entry = zipfile.ZipInfo(name, date_time=ZIP_DATE)
+            entry.create_system = ZIP_UNIX
+            if entry.is_dir():
+                entry.external_attr = 0o40755 << 16
+                zf.writestr(entry, b'')
+            else:
+                entry.external_attr = 0o644 << 16
+                zf.writestr(entry, files[name], compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+    print(f'{path} ({len(files)} files)')
 
 
 parser = argparse.ArgumentParser()
@@ -75,7 +90,14 @@ args = parser.parse_args()
 
 if not REVISION_VERSION.match(args.version):
     raise SystemExit(f'Version {args.version!r} is not X.Y.Z.N with single-digit Y and Z and N of 1 or more')
-files = tree_files(args.ref)
+dependencies = tree_files(args.ref, DEPENDENCY_ROOT)
+deps_version = dependencies.pop('VERSION', b'').decode('ascii').strip()
+if not re.fullmatch(r'(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}', deps_version):
+    raise SystemExit(f'{DEPENDENCY_ROOT}VERSION must contain a version in X.Y.Z format at {args.ref}')
+if not dependencies:
+    raise SystemExit(f'No dependencies found at {args.ref}')
+
+files = tree_files(args.ref, PACKAGE_ROOT, 'README.md')
 ini_name = MAIN_INI.removeprefix(PACKAGE_ROOT)
 ini = files[ini_name].decode('utf-8')
 base = official_version(ini)
@@ -85,21 +107,15 @@ files[ini_name] = versioned_main_ini(ini, args.version).encode('utf-8')
 
 out = args.output_dir
 out.mkdir(parents=True, exist_ok=True)
-archive = out / f'WWMI-PACKAGE-v{args.version}.zip'
-with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
-    for name in EMPTY_DIRS:
-        entry = zipfile.ZipInfo(name, date_time=ZIP_DATE)
-        entry.external_attr = 0o40755 << 16
-        zf.writestr(entry, b'')
-    for name in sorted(files):
-        entry = zipfile.ZipInfo(name, date_time=ZIP_DATE)
-        entry.compress_type = zipfile.ZIP_DEFLATED
-        entry.external_attr = 0o644 << 16
-        zf.writestr(entry, files[name], compresslevel=9)
-print(f'{archive} ({len(files)} files)')
+deps_archive = out / f'WWMI-DEPS-v{deps_version}.zip'
+write_archive(out / f'WWMI-PACKAGE-v{args.version}.zip', files, EMPTY_DIRS)
+write_archive(deps_archive, dependencies)
 
 notes = args.notes_file.read_text(encoding='utf-8').strip() if args.notes_file else ''
 notes = f'{notes}\n' if notes else ''
 body = out / f'release-v{args.version}.md'
-body.write_text(f'## WWMI {args.version}\n\nBased on WWMI {base}.\n\n{notes}', encoding='utf-8', newline='\n')
+body.write_text(f'## WWMI {args.version}\n\nBased on WWMI {base}.\n\n'
+                f'Optional mod dependencies are available in `{deps_archive.name}`. '
+                'Copy the required folders into `Mods`.\n\n'
+                f'{notes}', encoding='utf-8', newline='\n')
 print(body)

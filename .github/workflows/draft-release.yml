@@ -25,20 +25,21 @@ jobs:
           package-manager-cache: false
       - name: Install release dependencies
         run: npm ci --prefix .github/release
-      - name: Build release package
+      - name: Build importer and dependency archives
         id: plan
         run: node .github/release/draft-release.mjs plan
         env:
           GITHUB_TOKEN: ${{ github.token }}
       # Attesting the version file binds the package to this release, so an older attested package cannot be
       # republished under a newer tag.
-      - name: Attest release package
+      - name: Attest release assets
         id: attest
         if: steps.plan.outputs.version != ''
         uses: actions/attest@v4
         with:
           subject-path: |
             ${{ steps.plan.outputs.archive }}
+            ${{ steps.plan.outputs.dependencies }}
             ${{ steps.plan.outputs.compatibility }}
             ${{ steps.plan.outputs.version-file }}
       - name: Create draft release
