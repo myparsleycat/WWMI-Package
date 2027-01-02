@@ -6,8 +6,6 @@ cbuffer Skeleton : register(b8)
 
 RWBuffer<float4> MergedSkeleton : register(u6);
 
-// RWBuffer<float4> DebugRW : register(u7);
-
 Texture1D<float4> IniParams : register(t120);
 
 #define CustomMeshScale IniParams[1].x
@@ -20,22 +18,20 @@ Texture1D<float4> IniParams : register(t120);
 [numthreads(64,1,1)]
 void main(uint3 ThreadId : SV_DispatchThreadID)
 {
-	int vg_id = ThreadId.x;
-
+    int vg_id = ThreadId.x;
     if (vg_id >= VertexGroupCount) {
         return;
     }
 
-    // DebugRW[VertexGroupOffset+vg_id] = Skeleton[vg_id];
-
-    if (any(Skeleton[vg_id] != 0 || Skeleton[vg_id+1] != 0 || Skeleton[vg_id+2] != 0)) {
-        vg_id *= 3;
-        // 48 bytes per VG, 4 bytes per float, 4*3 floats per thread 
-        int vg_offset = VertexGroupOffset * 3 + vg_id;
-
-        MergedSkeleton[vg_offset] = Skeleton[vg_id] * CustomMeshScale;
-        MergedSkeleton[vg_offset+1] = Skeleton[vg_id+1] * CustomMeshScale;
-        MergedSkeleton[vg_offset+2] = Skeleton[vg_id+2] * CustomMeshScale;
+    int source = vg_id * 3;
+    float4 row0 = Skeleton[source];
+    float4 row1 = Skeleton[source + 1];
+    float4 row2 = Skeleton[source + 2];
+    if (any(row0 != 0) || any(row1 != 0) || any(row2 != 0)) {
+        int target = int(VertexGroupOffset) * 3 + source;
+        MergedSkeleton[target] = row0 * CustomMeshScale;
+        MergedSkeleton[target + 1] = row1 * CustomMeshScale;
+        MergedSkeleton[target + 2] = row2 * CustomMeshScale;
     }
 }
 

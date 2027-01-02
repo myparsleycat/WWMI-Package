@@ -71,7 +71,7 @@ void main(uint3 ThreadId : SV_DispatchThreadID)
             vertex_offset_original = uint(OriginalVertexOffsetBatch0);
             vertex_offset_custom = asuint(CustomVertexOffsetBatch0);
             // DebugRW[0] = float4(cb0[65].y, checksum, ShapeKeyCheckSumBatch0, 1);
-        } else if (checksum == uint(ShapeKeyCheckSumBatch1)) {
+        } else if (ShapeKeyCheckSumBatch1 >= 0 && checksum == uint(ShapeKeyCheckSumBatch1)) {
             is_custom_mesh = 1;
             shapekey_offset = 32;
             vertex_offset_original = uint(OriginalVertexOffsetBatch1);
